@@ -3,7 +3,7 @@
  * Følger med SmartHus-integrationen og registreres automatisk.
  * Brug:  type: custom:smarthus-card
  */
-const SMARTHUS_CARD_VERSION = "1.69.1";
+const SMARTHUS_CARD_VERSION = "1.69.2";
 
 const COLORS = {
   cheap: "#3FA88F",
@@ -152,7 +152,8 @@ function nightMorning(c, planned, hs0, done) {
 }
 
 /** Forklaring under planen: hvorfor batteriet gemmes / ikke lades fra nettet (tal fra integrationen).
- *  ctx (valgfri): { prices: timepriser, solarRemaining: kWh sol resten af dagen, done: overståede ladekvarterer }.
+ *  ctx (valgfri): { prices: timepriser, solarRemaining: kWh sol resten af dagen, done: overståede ladekvarterer,
+ *                   solarSlots: kvarterer hvor solen lader batteriet }.
  *  Returnerer { title, text, items[] } som ren tekst – eller null. */
 function batteryWhy(a, ctx = {}) {
   const w = a && a.battery_why;
@@ -237,8 +238,14 @@ function batteryWhy(a, ctx = {}) {
         }
       }
     }
-    if (ctx.solarRemaining >= 1)
-      items.push(`Solen forventes at give ca. ${k1(ctx.solarRemaining)} kWh resten af dagen, som også lader batteriet op til de dyre timer.`);
+    if (ctx.solarRemaining >= 1) {
+      // Lader solen batteriet ifølge planen (Sol-rækken)? Ellers dækker den kun en del af husets forbrug
+      const now = Date.now();
+      const sunCharges = (ctx.solarSlots || []).some((t) => +new Date(t) + 900e3 > now);
+      items.push(sunCharges
+        ? `Solen forventes at give ca. ${k1(ctx.solarRemaining)} kWh resten af dagen, som også lader batteriet op til de dyre timer.`
+        : `Solen forventes at give ca. ${k1(ctx.solarRemaining)} kWh resten af dagen. Det dækker kun en del af husets forbrug, så solen lader ikke batteriet.`);
+    }
     return { title: "Hvorfor gemmes batteriet?", text, items };
   }
   if (w.state !== "charge") {
@@ -597,6 +604,7 @@ class SmartHusCard extends HTMLElement {
       solarRemaining: a.forecast?.today_rest?.solar_kwh ?? (f && f.available ? f.remaining_kwh : null),
       cover: f?.panel_cover,
       done: this._st("binary_sensor", "battery_charge_now")?.attributes?.slots,
+      solarSlots: this._st("binary_sensor", "battery_solar_now")?.attributes?.slots,
       flow: this._st("sensor", "energy_flow")?.attributes,
     });
     return why ? `<div class="res-info"><b>${esc(why.title)}</b> ${esc(why.text)}${why.items.length ? `<ul>${why.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</div>` : "";
