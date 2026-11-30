@@ -146,7 +146,9 @@ from .coordinator import SmartHusPriceCoordinator
 from . import growatt as gw
 from .planner import CHARGE_EFFICIENCY, full_charge_hours, CarInput, Plan, build_plan, car_ready, car_settings, heating_outdoor_ok
 from .planner import BATTERY_MIN_BLOCK_H, BATTERY_MIN_GAP_H, BATTERY_ROUND_TRIP, cheapest_blocks, in_window
-from .optimizer import OptSlot, add_buffer, optimize
+from .optimizer import OptSlot, add_buffer, optimize, peak_margin
+
+PEAK_MARGIN_SHARE = 0.10   # så stor en del af batteriet gemmes til dagens dyreste timer (forbrug over det forventede)
 SOLAR_CHARGE_SURPLUS_KWH = 0.3   # forventet soloverskud i timen, hvor der ikke lades fra nettet
 DAY_CYCLE_FROM_H, DAY_CYCLE_PEAK_H = 8, 15   # ladning midt på dagen (fra kl. 8) til aftenens top (fra kl. 15)
 SELL_RESTART_KWH = 0.5   # kWh over reserven, før salg starter igen efter et stop
@@ -1100,6 +1102,13 @@ class SmartHusController:
                 expected = sum(self.profile.hours_for(local)[h] for h, _ in done)
                 out["usage"] = {"actual_kwh": round(actual, 1), "expected_kwh": round(expected, 1),
                                 "delta_kwh": round(actual - expected, 1)}
+                # De seneste tre timer: et pludseligt højt forbrug (fx madlavning) ses her, selvom dagen samlet
+                # ligger tæt på det forventede
+                last = sorted(done)[-3:]
+                ra = sum(max(v.get("house", 0.0) - sum(v.get(i, 0.0) for i in ev), 0.0) for _, v in last)
+                re_ = sum(self.profile.hours_for(local)[h] for h, _ in last)
+                out["usage"]["recent"] = {"from_hour": last[0][0], "actual_kwh": round(ra, 1),
+                                          "expected_kwh": round(re_, 1), "delta_kwh": round(ra - re_, 1)}
         # Solen i dag mod prognosen
         sun = getattr(self, "sun", None)
         if sun is not None and sun.ratio is not None and (sun.forecast or 0) >= 1:
@@ -1510,6 +1519,9 @@ class SmartHusController:
             opt_slots.append(OptSlot(max(s.start, now), s.end, s.price, s.sale, load, sun, s.start in allowed))
         mn, mx = float(self.settings[S_BATTERY_MIN_SOC]), float(self.settings[S_BATTERY_MAX_SOC])
         floor, full = cap * mn / 100, cap * mx / 100
+        # Aftenmargen: 10 % af batteriet gemmes til dagens dyreste timer, hvis huset bruger mere end forventet
+        peak_margin(opt_slots, min(cap * PEAK_MARGIN_SHARE, max(full - floor, 0.0) / 2),
+                    lambda sl: sl.start.astimezone(tz).date())
         kw = float(self.settings.get(S_BATTERY_MAX_CHARGE_KW, 0) or 0)
         prev = self.__dict__.get("_opt_prev")
         try:

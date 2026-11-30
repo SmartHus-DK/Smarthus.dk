@@ -212,3 +212,20 @@ def test_battery_below_floor_still_charges_in_cheapest_hours():
         r = opt.optimize(sl, e0, floor=0.69, full=13.8, charge_kw=3.8, min_spread=0.3)
         hours = {int((s.start - D0).total_seconds() // 3600) for s, a in zip(sl, r.actions) if a == "charge"}
         assert hours and max(hours) < 6, (e0, sorted(hours))            # lades om natten, ikke om morgenen
+
+
+def test_peak_margin_saves_extra_for_dearest_hours():
+    """Karsten 30/11: planen ramte "tomt kl. 21" uden margen, og et højt forbrug kl. 18.40–19.15 tømte batteriet
+    før de dyre timer. Med 10 % af batteriet som margen når batteriet de dyreste timer med mere strøm."""
+    pr = {15: 2.83, 16: 2.78, 17: 3.26, 18: 3.23, 19: 3.13, 20: 2.96, 21: 2.32, 22: 2.17, 23: 2.06}
+    prof = [1.14] * 24
+    def plan(margin):
+        sl = slots(pr, prof, {}, start_h=15)
+        opt.peak_margin(sl, margin, lambda s: s.start.date())
+        r = opt.optimize(sl, 8.18, floor=0.69, full=13.8, charge_kw=3.8, min_spread=0.35)
+        at17 = next(l for s, l in zip(sl, r.levels) if s.start.hour == 17)
+        return at17, sum(s.load for s in sl)
+    base, load0 = plan(0)
+    with_margin, load1 = plan(1.38)
+    assert with_margin >= base + 0.8                     # gemt ekstra til de dyre timer
+    assert abs(load1 - load0 - 1.38) < 1e-6              # margenen er lagt oven i forbruget – intet andet

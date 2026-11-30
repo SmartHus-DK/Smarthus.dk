@@ -3,7 +3,7 @@
  * Følger med SmartHus-integrationen og registreres automatisk.
  * Brug:  type: custom:smarthus-card
  */
-const SMARTHUS_CARD_VERSION = "1.69.2";
+const SMARTHUS_CARD_VERSION = "1.70.0";
 
 const COLORS = {
   cheap: "#3FA88F",
@@ -169,7 +169,13 @@ function batteryWhy(a, ctx = {}) {
     : c.code === "power" ? "Maks. ladeeffekt for batteriet er ikke sat (0 kW), så SmartHus lader ikke fra nettet. Sæt den under Batteri." : "";
   const items = [];
   const u = w.usage;
-  if (u && u.delta_kwh >= Math.max(1, 0.15 * u.expected_kwh))
+  // Et pludseligt højt forbrug de seneste timer (fx madlavning) – ellers dagen som helhed
+  const ur = u && u.recent && u.recent.delta_kwh >= 0.8 && u.recent.actual_kwh >= 1.3 * u.recent.expected_kwh ? u.recent : null;
+  const uDay = u && u.delta_kwh >= Math.max(1, 0.08 * u.expected_kwh);
+  const pad = (h) => String(h).padStart(2, "0");
+  if (ur)
+    items.push(`Huset har brugt ekstra meget strøm de seneste timer: ca. ${k1(ur.actual_kwh)} kWh siden kl. ${pad(ur.from_hour)}:00 mod normalt ca. ${k1(ur.expected_kwh)} kWh, så der er mindre strøm tilbage i batteriet.`);
+  else if (uDay)
     items.push(`Huset har brugt ca. ${k1(u.delta_kwh)} kWh mere end forventet i dag (${k1(u.actual_kwh)} mod ${k1(u.expected_kwh)} kWh), så der er mindre strøm tilbage i batteriet.`);
   const s = w.solar;
   if (s && s.ratio <= 0.8)
@@ -181,7 +187,9 @@ function batteryWhy(a, ctx = {}) {
   if (w.empty) {
     // Batteriet står på den nedre grænse: planlagt – eller mere forbrug/mindre sol end ventet? Og hvorfor lades der ikke?
     const e = w.empty, why = [];
-    if (u && u.delta_kwh >= Math.max(1, 0.15 * u.expected_kwh))
+    if (ur)
+      why.push(`huset har brugt ekstra meget strøm de seneste timer (ca. ${k1(ur.actual_kwh)} kWh siden kl. ${pad(ur.from_hour)}:00 mod normalt ca. ${k1(ur.expected_kwh)} kWh)`);
+    else if (uDay)
       why.push(`huset har brugt ca. ${k1(u.delta_kwh)} kWh mere end forventet i dag (${k1(u.actual_kwh)} mod ${k1(u.expected_kwh)} kWh)`);
     if (s && s.ratio <= 0.8)
       why.push(`solen kun har givet ca. ${Math.round(s.ratio * 100)} % af prognosen (${k1(s.measured_kwh)} af ${k1(s.forecast_kwh)} kWh)`);

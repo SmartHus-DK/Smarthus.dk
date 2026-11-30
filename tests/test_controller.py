@@ -1702,7 +1702,8 @@ def test_charge_economics_and_battery_why():
     w = c._battery_why(noon)
     assert w["state"] == "hold" and w["hold_for"]["usable_kwh"] == 3.2
     assert _dt.datetime.fromisoformat(w["hold_for"]["from"]).astimezone(c.tz).hour == 17
-    assert w["usage"] == {"actual_kwh": 10.0, "expected_kwh": 5.0, "delta_kwh": 5.0}
+    assert {k: w["usage"][k] for k in ("actual_kwh", "expected_kwh", "delta_kwh")} == {"actual_kwh": 10.0, "expected_kwh": 5.0, "delta_kwh": 5.0}
+    assert w["usage"]["recent"]["delta_kwh"] >= 0          # de seneste timer
     assert w["solar"]["ratio"] == 0.4 and w["charge"]["code"] in ("ok", "price")
     assert "empty" not in w                                   # 40 % – ikke tomt
     # Batteriet står på den nedre grænse (10 %): forklaringen får det med

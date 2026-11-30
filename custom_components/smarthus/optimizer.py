@@ -275,3 +275,31 @@ def add_buffer(slots: list[OptSlot], res: OptResult, e0: float, *, floor: float,
     if acts == res.actions:
         return res, (end, desired)
     return OptResult(acts, levels, res.cost, grid), (end, desired)
+
+
+def peak_margin(slots: list[OptSlot], margin: float, day_of) -> None:
+    """Margen til de dyreste timer: hver dag regner planen med, at huset bruger `margin` kWh mere end forventet i
+    dagens dyreste kvarterer. Så gemmes der lidt ekstra strøm til dem, og bruger huset mere end forventet (fx
+    madlavning en vinteraften), løber batteriet ikke tør lige før de dyreste timer. Bliver strømmen ikke brugt,
+    frigives den af sig selv: planen regnes om hele tiden ud fra batteriets faktiske niveau, og når de dyreste
+    timer er ovre, er margenen flyttet videre til de dyreste, der er tilbage.
+    `day_of(slot)` giver kvarterets døgn (lokal dato). Kun kvarterer, hvor huset skal bruge strøm (forbrug over
+    solen), får margen – den fordeles efter forbruget."""
+    if margin <= 0:
+        return
+    days: dict = {}
+    for sl in slots:
+        days.setdefault(day_of(sl), []).append(sl)
+    for day_slots in days.values():
+        need, dear = 0.0, []
+        for sl in sorted(day_slots, key=lambda x: -x.price):
+            if need >= 2 * margin:
+                break
+            deficit = max(sl.load - sl.solar, 0.0)
+            if deficit > 0:
+                dear.append((sl, deficit))
+                need += deficit
+        if need <= 0:
+            continue
+        for sl, deficit in dear:
+            sl.load += margin * deficit / need
