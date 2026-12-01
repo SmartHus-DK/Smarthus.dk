@@ -3,7 +3,7 @@
  * Følger med SmartHus-integrationen og registreres automatisk.
  * Brug:  type: custom:smarthus-card
  */
-const SMARTHUS_CARD_VERSION = "1.70.0";
+const SMARTHUS_CARD_VERSION = "1.70.1";
 
 const COLORS = {
   cheap: "#3FA88F",
@@ -271,8 +271,19 @@ function batteryWhy(a, ctx = {}) {
       const tomorrow = new Date(n0.getFullYear(), n0.getMonth(), n0.getDate() + 1);
       const word = s0 >= tomorrow ? (s0.getHours() < 6 && n0.getHours() >= 18 ? "i nat " : "i morgen ") : s0.getHours() < 6 ? "i nat " : "i dag ";
       items.push(`Næste opladning fra nettet: ${word}kl. ${hh(pc.start)}–${hh(pc.end)} (ca. ${k1(pc.kwh)} kWh${pc.avg_price != null ? `, ca. ${kr(pc.avg_price)} kr/kWh` : ""}).`);
-    } else if (priceTxt) items.push(priceTxt);
-    else if (nm && !night) items.push(nm.text);
+    } else {
+      // Hvor længe rækker batteriet? (planens Bruges-række) – og skal noget gemmes til de dyre timer?
+      const fut = (l) => (l || []).map((t) => +new Date(t)).filter((t) => t + 900e3 > now).sort((x, y) => x - y);
+      const us = fut(ctx.useSlots), hs = fut(ctx.holdSlots);
+      if (us.length) {
+        const end = new Date(us[us.length - 1] + 900e3).toISOString();
+        items.push(hs.length
+          ? `Batteriet bruges efter planen frem til ca. kl. ${hh(end)}. Ind imellem gemmes det, så der er strøm nok til de dyreste timer.`
+          : `Der er strøm nok i batteriet til at dække huset frem til ca. kl. ${hh(end)}, så det skal ikke gemmes til de dyre timer – det bruges fra nu af.`);
+      }
+      else if (nm && !night) items.push(nm.text);
+      if (c.code === "price") items.push("Der lades ikke mere fra nettet i dag: prisforskellen til de dyre timer er for lille til at betale sig.");
+    }
     return { title: sunNow ? "Solen dækker huset" : "Hvorfor bruges batteriet nu?", text, items };
   }
   if (nm && nm.past) return { title: "Hvorfor blev der ikke ladet i nat?", text: nm.text, items };
@@ -613,6 +624,8 @@ class SmartHusCard extends HTMLElement {
       cover: f?.panel_cover,
       done: this._st("binary_sensor", "battery_charge_now")?.attributes?.slots,
       solarSlots: this._st("binary_sensor", "battery_solar_now")?.attributes?.slots,
+      useSlots: this._st("binary_sensor", "battery_use_now")?.attributes?.slots,
+      holdSlots: this._st("binary_sensor", "battery_hold_now")?.attributes?.slots,
       flow: this._st("sensor", "energy_flow")?.attributes,
     });
     return why ? `<div class="res-info"><b>${esc(why.title)}</b> ${esc(why.text)}${why.items.length ? `<ul>${why.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</div>` : "";
