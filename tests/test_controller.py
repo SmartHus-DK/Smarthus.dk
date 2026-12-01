@@ -1796,3 +1796,17 @@ def test_car_range_km():
     assert c.car_range_km({"id": "ev", "range": "sensor.bad"}) is None
     assert c.car_range_km({"id": "ev"}) is None                     # ingen sensor og ingen SoC-sensor at lede ved
     assert c.car_range_km({"id": "ev", "soc": "sensor.soc"}) is None  # intet register i testen: findes ikke
+
+
+def test_done_slots_survive_restart():
+    """Karsten 1/12: efter en genstart kl. 08.30 skrev infoboksen "der blev ikke ladet i nat" – de overståede
+    ladekvarterer lå kun i hukommelsen. Nu gemmes de og hentes igen."""
+    import datetime as _dt
+    c, _ = make({}, {})
+    t = ctl_mod.dt_util.utcnow().replace(minute=0, second=0, microsecond=0) - _dt.timedelta(hours=5)
+    c._plan_done = {"battery_charge": {t: planner.Slot(t, t + _dt.timedelta(minutes=15), 1.7, 1.76, 1.1)}}
+    data = c._done_to_json()
+    back = c._done_from_json(data)
+    assert list(back["battery_charge"]) == [t] and back["battery_charge"][t].price == 1.76
+    old = c._done_from_json({"battery_charge": [[(t - _dt.timedelta(days=3)).isoformat(), 1.0, 1.0]]})
+    assert not old.get("battery_charge")            # ældre end 36 timer glemmes

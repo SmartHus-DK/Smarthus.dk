@@ -145,7 +145,7 @@ from .const import (
 from .coordinator import SmartHusPriceCoordinator
 from . import growatt as gw
 from .planner import CHARGE_EFFICIENCY, full_charge_hours, CarInput, Plan, build_plan, car_ready, car_settings, heating_outdoor_ok
-from .planner import BATTERY_MIN_BLOCK_H, BATTERY_MIN_GAP_H, BATTERY_ROUND_TRIP, cheapest_blocks, in_window
+from .planner import BATTERY_MIN_BLOCK_H, BATTERY_MIN_GAP_H, BATTERY_ROUND_TRIP, Slot, cheapest_blocks, in_window
 from .optimizer import OptSlot, add_buffer, optimize, peak_margin
 
 PEAK_MARGIN_SHARE = 0.10   # så stor en del af batteriet gemmes til dagens dyreste timer (forbrug over det forventede)
@@ -297,6 +297,8 @@ class SmartHusController:
         self.solar_cal = SolarCalibration()   # den indlærte forskel mellem solprognosen og anlægget
         self.cover = PanelCover(self.solar_cal.data.setdefault("cover", {}))   # sne eller rim på panelerne
         self._solar_cal_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.solar_calibration")
+        # Kvarterer hvor batteriet faktisk blev ladet/afladet – gemmes, så en genstart ikke glemmer nattens opladning
+        self._done_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.plan_done")
         self._fc_ids: dict[str, str] = {}
         # Opvarmning med solcelleoverskud
         self.hotwater_surplus = False
@@ -355,6 +357,10 @@ class SmartHusController:
             self.cover.set_weather(wx)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("SmartHus: kunne ikke hente solprognosens læring: %s", err)
+        try:
+            self._plan_done = self._done_from_json(await self._done_store.async_load())
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("SmartHus: kunne ikke hente batteriets overståede kvarterer: %s", err)
         self._savings_loaded = True
 
     async def async_start(self) -> None:
@@ -2265,10 +2271,30 @@ class SmartHusController:
         for kind, action in self.DONE_KINDS.items():
             done = self.__dict__.setdefault("_plan_done", {}).setdefault(kind, {})
             if p.current is not None and p.battery_action == action and p.current.start <= now:
+                if p.current.start not in done and getattr(self, "_done_store", None) is not None:
+                    self._done_store.async_delay_save(self._done_to_json, 30)
                 done[p.current.start] = p.current
             self._plan_done[kind] = {t: sl for t, sl in done.items() if now - t < timedelta(hours=36)}
 
     DONE_KINDS = {"battery_charge": "charge", "battery_discharge": "discharge"}
+
+    def _done_to_json(self) -> dict:
+        return {kind: [[t.isoformat(), sl.price, sl.sale] for t, sl in done.items()]
+                for kind, done in getattr(self, "_plan_done", {}).items()}
+
+    @staticmethod
+    def _done_from_json(data) -> dict:
+        out: dict[str, dict] = {}
+        now = dt_util.utcnow()
+        for kind, items in (data or {}).items():
+            for start, price, sale in items or []:
+                try:
+                    t = datetime.fromisoformat(start)
+                except (TypeError, ValueError):
+                    continue
+                if t.tzinfo is not None and now - t < timedelta(hours=36):
+                    out.setdefault(kind, {})[t] = Slot(t, t + timedelta(minutes=15), price, price, sale)
+        return out
     hold_sun = False
     ev_protect = False
     ev_fault: dict = {}
