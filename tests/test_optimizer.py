@@ -229,3 +229,35 @@ def test_peak_margin_saves_extra_for_dearest_hours():
     with_margin, load1 = plan(1.38)
     assert with_margin >= base + 0.8                     # gemt ekstra til de dyre timer
     assert abs(load1 - load0 - 1.38) < 1e-6              # margenen er lagt oven i forbruget – intet andet
+
+
+def test_cheapen_charges_moves_charging_to_cheaper_quarters():
+    """Karsten 3/12: i to timer lå nattens opladning kl. 23.30–03.00 (3,01 kr) i stedet for 02.15–05.45 (2,87 kr).
+    Det sidste tjek bytter dyre ladekvarterer med billigere ledige i samme nat."""
+    pr = {22: 3.19, 23: 3.06, 0: 2.96, 1: 2.92, 2: 2.85, 3: 2.82, 4: 2.92, 5: 3.83, 6: 5.86, 7: 6.73, 8: 6.85}
+    hours = [22, 23, 0, 1, 2, 3, 4, 5, 6, 7, 8]
+    sl = []
+    t = D0.replace(hour=22)
+    for h in hours:
+        for q in range(4):
+            sl.append(opt.OptSlot(t, t + timedelta(minutes=15), pr[h], 1.0, 0.25, 0.0))
+            t += timedelta(minutes=15)
+    acts = []
+    for n, s in enumerate(sl):
+        h = s.start.hour
+        if (h == 23 and s.start.minute >= 30) or h in (0, 1) or (h == 2 and s.start.minute < 60):
+            acts.append("charge")
+        elif h in (6, 7, 8):
+            acts.append("use")
+        else:
+            acts.append("hold" if n >= 6 else "use")
+    acts = ["use", "use"] + acts[2:]
+    bad = opt.OptResult(acts, [0.69] * (len(sl) + 1), 0.0, [])
+    good = opt.cheapen_charges(sl, bad, 0.69, floor=0.69, full=13.8, charge_kw=3.8)
+    ch = [s for s, a in zip(sl, good.actions) if a == "charge"]
+    old = [s for s, a in zip(sl, acts) if a == "charge"]
+    assert len(ch) == len(old)
+    assert sum(s.price for s in ch) < sum(s.price for s in old) - 0.5
+    assert all(s.start.hour in (1, 2, 3, 4) for s in ch)     # de billigste kvarterer: kl. 01–05
+    six = next(n for n, s in enumerate(sl) if s.start.hour == 6)
+    assert good.levels[six] > 13.7                           # lige så fuldt, før batteriet skal bruges

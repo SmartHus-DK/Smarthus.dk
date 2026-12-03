@@ -146,7 +146,7 @@ from .coordinator import SmartHusPriceCoordinator
 from . import growatt as gw
 from .planner import CHARGE_EFFICIENCY, full_charge_hours, CarInput, Plan, build_plan, car_ready, car_settings, heating_outdoor_ok
 from .planner import BATTERY_MIN_BLOCK_H, BATTERY_MIN_GAP_H, BATTERY_ROUND_TRIP, Slot, cheapest_blocks, in_window
-from .optimizer import OptSlot, add_buffer, optimize, peak_margin
+from .optimizer import OptSlot, add_buffer, cheapen_charges, optimize, peak_margin
 
 PEAK_MARGIN_SHARE = 0.10   # så stor en del af batteriet gemmes til dagens dyreste timer (forbrug over det forventede)
 SOLAR_CHARGE_SURPLUS_KWH = 0.3   # forventet soloverskud i timen, hvor der ikke lades fra nettet
@@ -1551,6 +1551,8 @@ class SmartHusController:
                     res = again if again is not None else buffered
                 else:
                     res = buffered
+                # Sidste tjek: ingen opladning i dyre kvarterer, mens billigere i samme nat står ubrugte
+                res = cheapen_charges(opt_slots, res, cap * soc / 100, floor=floor, full=full, charge_kw=kw)
         except Exception:  # noqa: BLE001 – må aldrig stoppe styringen; de gamle regler tager over
             _LOGGER.exception("SmartHus: samlet batteriberegning fejlede – bruger de hidtidige regler")
             return False

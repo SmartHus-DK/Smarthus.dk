@@ -1641,10 +1641,13 @@ def test_optimizer_charge_runs_split_by_hold_share_target():
             lv.append(e)
         return sys.modules["smarthus.optimizer"].OptResult(acts, lv, 0.0, [1.0 if a == "charge" else 0.0 for a in acts])
     ctl_mod.optimize = fake
+    real_cheapen = ctl_mod.cheapen_charges
+    ctl_mod.cheapen_charges = lambda sl, res, e0, **kw: res     # den falske plan har opdigtede niveauer
     try:
         assert c._optimize_battery(now) is True
     finally:
         ctl_mod.optimize = real
+        ctl_mod.cheapen_charges = real_cheapen
     assert len(c._opt_targets) == 1
     (a, b), target = next(iter(c._opt_targets.items()))
     assert round(target - c._opt_levels[a], 3) == 7.0, (target, c._opt_levels[a], c.grid_buffer_kwh)  # begge omgange med

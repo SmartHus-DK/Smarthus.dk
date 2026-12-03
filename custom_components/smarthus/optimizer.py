@@ -277,6 +277,66 @@ def add_buffer(slots: list[OptSlot], res: OptResult, e0: float, *, floor: float,
     return OptResult(acts, levels, res.cost, grid), (end, desired)
 
 
+def cheapen_charges(slots: list[OptSlot], res: OptResult, e0: float, *, floor: float, full: float,
+                    charge_kw: float) -> OptResult:
+    """Sidste tjek af planen: et kvarter med opladning fra nettet byttes med et billigere ledigt kvarter i samme
+    nat (samme periode uden at batteriet bruges imellem), hvis batteriet ender lige så fuldt. Så kan opladningen
+    aldrig ende i dyre kvarterer, mens billigere står ubrugte – uanset hvad der fik planen til at skride
+    (Karsten 3/12: 23.30–03.00 til 3,01 kr i stedet for 02.15–05.45 til 2,87 kr i to timer)."""
+    span = full - floor
+    lim = [_limits(sl, charge_kw, span) for sl in slots]
+
+    def simulate(actions):
+        e, lv, gr, cost = e0, [e0], [], 0.0
+        for sl, a, (mc, md) in zip(slots, actions, lim):
+            e, imp, exp, g = _step(a, e, sl, floor, full, mc, md)
+            lv.append(e)
+            gr.append(g)
+            cost += imp * sl.price - exp * sl.sale
+        return lv, gr, cost
+
+    acts = list(res.actions)
+    lv, gr, cost = simulate(acts)
+    n = len(acts)
+    for _ in range(200):
+        best = None
+        for i in range(n):
+            if acts[i] != "charge" or gr[i] <= 0.01:
+                continue
+            # Perioden omkring kvarteret, hvor batteriet ikke bruges eller sælger
+            def free(m):
+                return acts[m] in ("hold", "charge") or (acts[m] == "use" and lv[m + 1] >= lv[m] - 1e-6)
+            lo = i
+            while lo > 0 and free(lo - 1):
+                lo -= 1
+            hi = i
+            while hi + 1 < n and free(hi + 1):
+                hi += 1
+            for k in range(lo, hi + 1):
+                if acts[k] == "charge" or not slots[k].can_charge or slots[k].price >= slots[i].price - 1e-3:
+                    continue
+                trial = list(acts)
+                trial[i], trial[k] = acts[k], "charge"
+                a0 = min(i, k)
+                e, d = lv[a0], 0.0                        # regn kun perioden igennem – resten er uændret
+                for m in range(a0, hi + 1):
+                    (mc, md), sl = lim[m], slots[m]
+                    e, imp, exp, _g = _step(trial[m], e, sl, floor, full, mc, md)
+                    e0_, imp0, exp0, _g0 = _step(acts[m], lv[m], sl, floor, full, mc, md)
+                    d += (imp - imp0) * sl.price - (exp - exp0) * sl.sale
+                if e < lv[hi + 1] - 0.01 or d >= -0.01:
+                    continue                              # batteriet bliver ikke lige så fuldt, eller intet sparet
+                if best is None or d < best[1]:
+                    best = (trial, d)
+        if best is None:
+            break
+        acts = best[0]
+        lv, gr, cost = simulate(acts)
+    if acts == list(res.actions):
+        return res
+    return OptResult(acts, lv, res.cost - (simulate(res.actions)[2] - cost), gr)
+
+
 def peak_margin(slots: list[OptSlot], margin: float, day_of) -> None:
     """Margen til de dyreste timer: hver dag regner planen med, at huset bruger `margin` kWh mere end forventet i
     dagens dyreste kvarterer. Så gemmes der lidt ekstra strøm til dem, og bruger huset mere end forventet (fx
