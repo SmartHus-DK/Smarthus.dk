@@ -2404,6 +2404,12 @@ class SmartHusController:
         cur = getattr(self.plan, "current", None) if prev is not None else None
         if prev is None or cur is None or not prev.on or self.ev_force.get(cid, False):
             return None
+        car = self.car(cid) if getattr(self, "cars", None) else None
+        if car and car.get("power"):
+            kw = self._power_kw(car.get("power"))
+            if kw is not None and kw < 0.5:
+                # Planen stod til "lad", men laderen lader ikke (fx styring slået fra): intet at gøre færdigt
+                return None
         if self.__dict__.get("_ev_planned_forced", {}).get(cid):
             # Laderen kørte, fordi "Lad nu" var slået til – ikke efter planen. Stoppes "Lad nu", skal timen ikke
             # gøres færdig (ellers lader bilen videre i en dyr time, selvom man har trykket stop)

@@ -724,6 +724,22 @@ def plan_cars(slots: list[Slot], now: datetime, tz: tzinfo, settings: dict,
             car_ready(now, tz, int(cs["ready_hour"]), car.ready_date, car.horizon, slots)
         earliest = car.earliest if car.earliest and car.earliest > now else None
         ep.ready_at = ready
+        if car.horizon and not (car.deadline and car.deadline > now) and slots and not car.force:
+            # "Billigste i sigte" før morgendagens priser kommer (ca. kl. 13): de kendte priser slutter ved midnat,
+            # og så ville bilen lade i dagens dyreste timer. Vent på priserne – til kl. 18 (så lades der i aften,
+            # hvis de stadig ikke er kommet)
+            loc = now.astimezone(tz)
+            midnight = datetime(loc.year, loc.month, loc.day, tzinfo=tz) + timedelta(days=1)
+            if max(s.end for s in slots) <= midnight and loc.hour < 18:
+                ep.waiting_for_prices = True
+                ep.connected = car.connected
+                if car.soc is not None:
+                    ep.hours_needed = ev_hours_needed(car.soc, cs)
+                    ep.target_reached = ep.hours_needed <= 0
+                ep.on = False
+                _ev_costs(ep, slots, now, cs)
+                result[car.cid] = ep
+                continue
         # En bil uden for laderen styres ikke, men får stadig regnet prisen ud – så man kan se den på forhånd
         ep.connected = car.connected
         available = None

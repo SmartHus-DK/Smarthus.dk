@@ -1813,3 +1813,21 @@ def test_done_slots_survive_restart():
     assert list(back["battery_charge"]) == [t] and back["battery_charge"][t].price == 1.76
     old = c._done_from_json({"battery_charge": [[(t - _dt.timedelta(days=3)).isoformat(), 1.0, 1.0]]})
     assert not old.get("battery_charge")            # ældre end 36 timer glemmes
+
+
+def test_keep_hour_only_when_charger_actually_charges():
+    """Thomas 7/12: planen stod til "lad" kl. 13 (styring slået fra, laderen lader ikke). Da styringen blev slået
+    til kl. 13.54, gjorde planen "timen færdig" til 3,60 kr. Uden effekt på laderen er der intet at gøre færdigt."""
+    import datetime as _dt
+    st = {"sensor.ev_kw": State("0", unit_of_measurement="kW")}
+    c, _ = make({}, st)
+    c.cars = [{"id": "ev", "name": "Bil", "power": "sensor.ev_kw"}]
+    now = _dt.datetime(2026, 12, 7, 13, 54, tzinfo=c.tz)
+    cur = planner.Slot(now.replace(minute=45), now.replace(minute=45) + _dt.timedelta(minutes=15), 0, 3.6, 1.0)
+    c.plan.current = cur
+    c.plan.evs = {"ev": planner.EvPlan("ev", on=True)}
+    c.ev_force = {"ev": False}
+    c._ev_planned_forced = {"ev": False}
+    assert c._ev_on_slot("ev") is None
+    st["sensor.ev_kw"] = State("10.2", unit_of_measurement="kW")
+    assert c._ev_on_slot("ev") == cur.start

@@ -1778,3 +1778,17 @@ def test_prune_charge_blocks_that_do_not_pay():
     assert hours == [35, 36, 37], hours
     # Middagens opladning til aftenens top er med
     assert any(s in kept for s in block(35, 36))
+
+
+def test_ev_horizon_waits_for_tomorrows_prices():
+    """Thomas 7/12: "Billigste i sigte" kl. 13.00, før morgendagens priser var kommet – planen tog dagens timer
+    (13–14 til 3,60 kr), fordi de kendte priser sluttede ved midnat. Nu ventes der på priserne til kl. 18."""
+    slots_today = model().build_slots(records("2026-10-21", CURVE))     # morgendagens priser ikke kendt
+    s = dict(const.DEFAULT_SETTINGS)
+    s.update({"ev_target_soc": 80, "ev_charge_power": 11, "ev_battery_capacity": 60, "ev_ready_hour": 4})
+    noon = datetime(2026, 10, 21, 13, 0, tzinfo=TZ).astimezone(timezone.utc)
+    ep = planner.build_plan(slots_today, noon, TZ, s, cars=[planner.CarInput("ev", "Bil", soc=10, horizon=True)]).evs["ev"]
+    assert not ep.slots and not ep.on and ep.waiting_for_prices and ep.hours_needed > 0
+    evening = datetime(2026, 10, 21, 19, 0, tzinfo=TZ).astimezone(timezone.utc)
+    ep = planner.build_plan(slots_today, evening, TZ, s, cars=[planner.CarInput("ev", "Bil", soc=10, horizon=True)]).evs["ev"]
+    assert ep.slots and not ep.waiting_for_prices           # priserne kom ikke: lad i aften med de kendte
