@@ -1792,3 +1792,27 @@ def test_ev_horizon_waits_for_tomorrows_prices():
     evening = datetime(2026, 10, 21, 19, 0, tzinfo=TZ).astimezone(timezone.utc)
     ep = planner.build_plan(slots_today, evening, TZ, s, cars=[planner.CarInput("ev", "Bil", soc=10, horizon=True)]).evs["ev"]
     assert ep.slots and not ep.waiting_for_prices           # priserne kom ikke: lad i aften med de kendte
+
+
+def test_savings_counts_hourly_lumps_from_charger():
+    """Thomas 8/12: Easee melder kun den samlede energi hver time (~6,7 kWh på én gang). Hoppet var over grænsen
+    på 5 kWh pr. opdatering og blev smidt væk – nattens opladning gav 0 kr. Nu tæller hoppet, og strømmen prissættes
+    med gennemsnittet for timen, den blev brugt i."""
+    slots = model().build_slots(records("2026-10-18", CURVE))
+    calc = savings.SavingsCalculator()
+    avg = planner.avg(slots)
+    s0, s1 = slots[8], slots[12]                       # en time senere
+    t0, t1 = s0.start.astimezone(TZ), s1.start.astimezone(TZ)
+    seen = {}
+    def span_price(a, b):
+        seen["span"] = (a, b)
+        return 1.0
+    calc.update(t0, s0, avg, {"ev": 100.0}, span_price=span_price)
+    for m in range(1, 60):                              # måleren står stille i en time
+        calc.update(t0 + timedelta(minutes=m), s0, avg, {"ev": 100.0}, span_price=span_price)
+    calc.update(t1, s1, avg, {"ev": 106.7}, span_price=span_price)
+    assert abs(calc.value("today", "ev") - 6.7 * (avg - 1.0)) < 0.02
+    assert abs((seen["span"][1] - seen["span"][0]).total_seconds() - 3600) < 1
+    # Et urealistisk hop (måler skiftet) tæller stadig ikke
+    calc.update(t1 + timedelta(minutes=1), s1, avg, {"ev": 5000.0}, span_price=span_price)
+    assert abs(calc.value("today", "ev") - 6.7 * (avg - 1.0)) < 0.02

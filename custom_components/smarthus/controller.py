@@ -2172,7 +2172,8 @@ class SmartHusController:
         full = soc is not None and soc >= self.settings[S_BATTERY_MAX_SOC] - BATTERY_RECHARGE_MARGIN - 1
         self.savings.update(dt_util.now(), self.plan.current, self.plan.day_avg, readings,
                             battery_action=action, battery_kwh=bat_kwh, battery_full=full,
-                            full_charge=bool(self.flags.get(F_BATTERY_FULL_CHARGE)))
+                            full_charge=bool(self.flags.get(F_BATTERY_FULL_CHARGE)),
+                            span_price=self._span_price)
         # async_delay_save skubbes 60 s frem ved hvert kald (hvert 30. sekund) og ville aldrig nå at
         # skrive – kun ved en pæn nedlukning. Derfor skrives der fast hvert 5. minut, og delay_save
         # sørger for den sidste skrivning, når Home Assistant lukker ned.
@@ -2180,6 +2181,17 @@ class SmartHusController:
         if time.monotonic() - self._savings_saved >= SAVINGS_SAVE_SEC:
             self._savings_saved = time.monotonic()
             self.hass.async_create_task(self._store.async_save(self.savings.data))
+
+    def _span_price(self, start: datetime, end: datetime) -> float | None:
+        """Gennemsnitlig købspris mellem start og end (vægtet med tid) – til målere, der melder i klumper."""
+        tot = w = 0.0
+        for sl in self.coordinator.data or []:
+            a, b = max(sl.start, start), min(sl.end, end)
+            if b > a:
+                h = (b - a).total_seconds()
+                tot += sl.price * h
+                w += h
+        return tot / w if w > 0 else None
 
     @property
     def _shared_heat_meter(self) -> bool:

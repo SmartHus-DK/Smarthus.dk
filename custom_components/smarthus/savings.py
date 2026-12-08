@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .const import SAVINGS_CATEGORIES
 from .planner import Slot
 
 # Spring urealistiske hop over (fx når en måler nulstilles) – kWh pr. minut
 MAX_DELTA_KWH = 5.0
+# Nogle målere melder kun sjældent (fx Easee: hver time ~6–7 kWh på én gang). Et hop må derfor være så stort, som
+# en effekt på højst MAX_KW kan nå siden sidste ændring
+MAX_KW = 30.0
+LUMP_MINUTES = 20    # melder måleren sjældnere end det, prissættes energien med gennemsnittet for perioden
 
 # Perioder for solcelleoverblikket
 SOLAR_BUCKETS = ("today", "month", "year", "total")
@@ -114,18 +118,39 @@ class SavingsCalculator:
                 self.data["solar"][b].setdefault(f, 0.0)
         for key, val in _empty_trade().items():
             self.data["battery_trade"].setdefault(key, val)
+        self._spans: dict[str, float] = {}
 
-    def _delta(self, key: str, value: float | None) -> float:
+    def _delta(self, key: str, value: float | None, now: datetime | None = None) -> float:
         if value is None:
             return 0.0
         last = self.data["last"].get(key)
         self.data["last"][key] = value
+        times = self.data.setdefault("last_t", {})
+        prev_t = times.get(key)
+        if last is None or value != last or prev_t is None:
+            if now is not None:
+                times[key] = now.isoformat()
         if last is None:
             return 0.0
         d = value - last
-        if d < 0 or d > MAX_DELTA_KWH:
+        limit = MAX_DELTA_KWH
+        span = self._span_h(prev_t, now)
+        if span is not None:
+            limit = max(limit, MAX_KW * span)
+        if d < 0 or d > limit:
             return 0.0
+        if d > 0 and span is not None:
+            self._spans[key] = span
         return d
+
+    @staticmethod
+    def _span_h(prev: str | None, now: datetime | None) -> float | None:
+        if prev is None or now is None:
+            return None
+        try:
+            return max((now - datetime.fromisoformat(prev)).total_seconds() / 3600, 0.0)
+        except (TypeError, ValueError):
+            return None
 
     def _roll(self, now_local: datetime) -> None:
         day = now_local.date().isoformat()
@@ -150,9 +175,12 @@ class SavingsCalculator:
 
     def update(self, now_local: datetime, slot: Slot | None, day_avg: float | None,
                readings: dict[str, float | None], battery_action: str | None = None,
-               battery_kwh: float | None = None, battery_full: bool = False, full_charge: bool = False) -> None:
+               battery_kwh: float | None = None, battery_full: bool = False, full_charge: bool = False,
+               span_price=None) -> None:
+        """`span_price(start, end)`: gennemsnitlig købspris i perioden – bruges, når en måler melder i klumper."""
         self._roll(now_local)
-        deltas = {k: self._delta(k, v) for k, v in readings.items()}
+        self._spans: dict[str, float] = {}
+        deltas = {k: self._delta(k, v, now_local) for k, v in readings.items()}
         if slot is None:
             return
         trade = None
@@ -164,10 +192,21 @@ class SavingsCalculator:
 
         # --- SmartHus-besparelse ---
         gained = _zero_cat()
-        ev_kwh = sum(v for k, v in deltas.items() if k == "ev" or k.startswith("ev:"))
-        gained["ev"] = ev_kwh * (ref - price)
-        gained["heatpump"] = deltas.get("heatpump", 0.0) * (ref - price)
-        gained["hotwater"] = deltas.get("hotwater", 0.0) * (ref - price)
+
+        def paid(key: str) -> float:
+            # Melder måleren i klumper (fx Easee hver time), er strømmen brugt i hele perioden siden sidst
+            span = self._spans.get(key)
+            if span is not None and span * 60 > LUMP_MINUTES and span_price is not None:
+                p = span_price(now_local - timedelta(hours=span), now_local)
+                if p is not None:
+                    return p
+            return price
+
+        for k, v in deltas.items():
+            if v and (k == "ev" or k.startswith("ev:")):
+                gained["ev"] += v * (ref - paid(k))
+        gained["heatpump"] = deltas.get("heatpump", 0.0) * (ref - paid("heatpump"))
+        gained["hotwater"] = deltas.get("hotwater", 0.0) * (ref - paid("hotwater"))
         # Batteriet bogføres, når strømmen bruges: værdien (købsprisen sparet i huset eller salgsprisen) minus hvad
         # strømmen kostede at lade (netstrøm: købsprisen, solstrøm: den salgspris man gav afkald på). Så går dagens
         # besparelse ikke i minus om natten, bare fordi batteriet lades.
