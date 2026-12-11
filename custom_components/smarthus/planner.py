@@ -382,6 +382,7 @@ class CarInput:
     horizon: bool = False  # "billigste i sigte": ingen deadline – alle kendte priser
     extra_h: float = 0.0   # ekstra ladetid, når bilen selv stopper ved sit lademål (sikkerhedsmargin)
     was_on_slot: datetime | None = None  # bilen lader allerede (i denne time) – timen gøres færdig
+    held: tuple = ()  # "billigste i sigte": timerne fra den seneste plan med alle priser – holdes til nye priser kommer
 
 
 @dataclass
@@ -731,6 +732,24 @@ def plan_cars(slots: list[Slot], now: datetime, tz: tzinfo, settings: dict,
             loc = now.astimezone(tz)
             midnight = datetime(loc.year, loc.month, loc.day, tzinfo=tz) + timedelta(days=1)
             if max(s.end for s in slots) <= midnight and loc.hour < 18:
+                held = sorted((s for s in slots if s.start in set(car.held) and s.end > now), key=lambda s: s.start)
+                if held and car.connected:
+                    # Planen fra i aftes (lavet med morgendagens priser) holder, til de nye priser kommer ca. kl. 13 –
+                    # døgnskiftet ved midnat må ikke smide nattens billige timer væk
+                    ep.waiting_for_prices = True
+                    ep.connected = True
+                    ep.slots = held
+                    if car.soc is not None:
+                        ep.hours_needed = ev_hours_needed(car.soc, cs)
+                        ep.target_reached = ep.hours_needed <= 0
+                    if not ep.target_reached:
+                        ep.done_at = held[-1].end
+                    _ev_costs(ep, slots, now, cs)
+                    ep.on = (car.force or any(s.start <= now < s.end for s in held)) and not ep.target_reached
+                    for s in held:
+                        used[s.start] = used.get(s.start, 0.0) + kw
+                    result[car.cid] = ep
+                    continue
                 ep.waiting_for_prices = True
                 ep.connected = car.connected
                 if car.soc is not None:

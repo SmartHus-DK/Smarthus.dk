@@ -1884,6 +1884,7 @@ class SmartHusController:
                      charged_h=self._charged_hours(car["id"]),
                      extra_h=self._extra_hours(car),
                      was_on_slot=self._ev_on_slot(car["id"]),
+                     held=tuple(self.__dict__.setdefault("_ev_held", {}).get(car["id"], ())),
                      **self._ready_input(car["id"]))
             for car in self.cars
         ]
@@ -1921,6 +1922,13 @@ class SmartHusController:
             past = self._ev_past.setdefault(cid, set())
             past.update(sl.start for sl in ep.slots if sl.start <= now)
             self._ev_past[cid] = {t for t in past if now - t < timedelta(hours=36)}
+        held_map = self.__dict__.setdefault("_ev_held", {})
+        for cid, ep in self.plan.evs.items():
+            # "Billigste i sigte": husk planen, så den holder over midnat, til morgendagens priser kommer
+            if self.ready_mode(cid)[0] != "horizon" or ep.target_reached or not ep.connected:
+                held_map.pop(cid, None)
+            elif ep.slots and not ep.waiting_for_prices:
+                held_map[cid] = tuple(sl.start for sl in ep.slots)
         for cid, ep in self.plan.evs.items():
             if self.ev_force.get(cid) and ep.target_reached:
                 self.ev_force[cid] = False  # "Lad nu" slukker selv ved mål-SoC
@@ -2002,6 +2010,7 @@ class SmartHusController:
 
     def set_ready_mode(self, cid: str, mode: str, day=None) -> None:
         self.ev_ready_mode[cid] = (mode, day)
+        self.__dict__.setdefault("_ev_held", {}).pop(cid, None)   # nyt valg: ny plan
         self._refresh_manual_expiry(cid)
         self.hold_ev(cid)
         self.recalculate()

@@ -1794,6 +1794,27 @@ def test_ev_horizon_waits_for_tomorrows_prices():
     assert ep.slots and not ep.waiting_for_prices           # priserne kom ikke: lad i aften med de kendte
 
 
+def test_ev_horizon_plan_holds_over_midnight():
+    """Thomas 11/12: "Billigste i sigte" planlagde 02–06 i aftes, men ved midnat sluttede de kendte priser ved
+    næste midnat, og planen ventede på nye priser – bilen ladede ikke. Nu holder planen, til priserne kommer kl. 13."""
+    two = model().build_slots(records("2026-10-21", CURVE) + records("2026-10-22", CURVE))
+    s = dict(const.DEFAULT_SETTINGS)
+    s.update({"ev_target_soc": 80, "ev_charge_power": 11, "ev_battery_capacity": 60, "ev_ready_hour": 4})
+    evening = datetime(2026, 10, 21, 20, 0, tzinfo=TZ).astimezone(timezone.utc)
+    ep = planner.build_plan(two, evening, TZ, s, cars=[planner.CarInput("ev", "Bil", soc=40, horizon=True)]).evs["ev"]
+    assert ep.slots and not ep.waiting_for_prices
+    held = tuple(x.start for x in ep.slots)
+    day2 = model().build_slots(records("2026-10-22", CURVE))          # efter midnat: kun dagens priser
+    night = [x for x in ep.slots if x.start.astimezone(TZ).date().day == 22]
+    assert night, "planen skal have timer i nat"
+    t = night[0].start + timedelta(minutes=5)
+    ep2 = planner.build_plan(day2, t, TZ, s, cars=[planner.CarInput("ev", "Bil", soc=40, horizon=True, held=held)]).evs["ev"]
+    assert ep2.on and ep2.slots and ep2.waiting_for_prices
+    assert {x.start for x in ep2.slots} <= set(held)
+    ep3 = planner.build_plan(day2, t, TZ, s, cars=[planner.CarInput("ev", "Bil", soc=40, horizon=True)]).evs["ev"]
+    assert not ep3.on                                       # uden husket plan: vent som før
+
+
 def test_savings_counts_hourly_lumps_from_charger():
     """Thomas 8/12: Easee melder kun den samlede energi hver time (~6,7 kWh på én gang). Hoppet var over grænsen
     på 5 kWh pr. opdatering og blev smidt væk – nattens opladning gav 0 kr. Nu tæller hoppet, og strømmen prissættes
