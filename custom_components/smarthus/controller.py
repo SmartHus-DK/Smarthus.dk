@@ -2157,10 +2157,27 @@ class SmartHusController:
 
     def _update_savings(self) -> None:
         readings: dict[str, float | None] = {}
+        seen: set[str] = set()
+        ev_kw = 0.0
+        powers: set[str] = set()
         for car in self.cars:
-            if car.get("energy"):
+            if car.get("power") and car["power"] not in powers:
+                powers.add(car["power"])
+                ev_kw += max(self._power_kw(car["power"]) or 0.0, 0.0)
+            # To biler på samme lader deler måler: tæl den kun én gang
+            if car.get("energy") and car["energy"] not in seen:
+                seen.add(car["energy"])
                 key = "ev" if car["id"] == "ev" else f"ev:{car['id']}"
                 readings[key] = self._energy_entity_kwh(car["energy"])
+        # Laderens effekt minut for minut – så energi, som måleren melder i klumper, får prisen fra de kvarterer,
+        # hvor bilen faktisk ladede
+        log = self.__dict__.setdefault("_ev_log", [])
+        now = dt_util.utcnow()
+        cur = self.plan.current
+        if cur is not None:
+            log.append((now, cur.price, ev_kw))
+        while log and now - log[0][0] > timedelta(hours=26):
+            log.pop(0)
         mapping = {
             "heatpump": CONF_HEATPUMP_ENERGY,
             "hotwater": CONF_HOTWATER_ENERGY,
@@ -2191,8 +2208,13 @@ class SmartHusController:
             self._savings_saved = time.monotonic()
             self.hass.async_create_task(self._store.async_save(self.savings.data))
 
-    def _span_price(self, start: datetime, end: datetime) -> float | None:
-        """Gennemsnitlig købspris mellem start og end (vægtet med tid) – til målere, der melder i klumper."""
+    def _span_price(self, start: datetime, end: datetime, key: str | None = None) -> float | None:
+        """Gennemsnitlig købspris mellem start og end – til målere, der melder i klumper. For elbilen vægtes med
+        laderens effekt, så kun de kvarterer, hvor bilen ladede, tæller."""
+        if key is not None and (key == "ev" or key.startswith("ev:")):
+            pts = [(p, kw) for t, p, kw in self.__dict__.get("_ev_log", []) if start <= t <= end and kw > 0.2]
+            if pts:
+                return sum(p * kw for p, kw in pts) / sum(kw for _p, kw in pts)
         tot = w = 0.0
         for sl in self.coordinator.data or []:
             a, b = max(sl.start, start), min(sl.end, end)

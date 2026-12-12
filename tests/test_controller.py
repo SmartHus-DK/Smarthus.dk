@@ -1831,3 +1831,31 @@ def test_keep_hour_only_when_charger_actually_charges():
     assert c._ev_on_slot("ev") is None
     st["sensor.ev_kw"] = State("10.2", unit_of_measurement="kW")
     assert c._ev_on_slot("ev") == cur.start
+
+
+def test_span_price_weights_by_charger_power():
+    """Thomas 12/12: Easee meldte 8,2 kWh kl. 04.10 efter en lang pause – prisen blev gennemsnittet for hele
+    pausen (også gårsdagens dyre aften). Med laderens effekt tæller kun de kvarterer, hvor bilen ladede."""
+    import datetime as _dt
+    c, _ = make({}, {})
+    t0 = _dt.datetime(2026, 12, 12, 3, 0, tzinfo=_dt.timezone.utc)
+    c._ev_log = [(t0 - _dt.timedelta(hours=5), 4.0, 0.0), (t0, 1.5, 11.0), (t0 + _dt.timedelta(minutes=30), 1.6, 11.0)]
+    p = c._span_price(t0 - _dt.timedelta(hours=6), t0 + _dt.timedelta(hours=1), "ev")
+    assert abs(p - 1.55) < 1e-9
+
+
+def test_shared_charger_meter_counted_once():
+    import datetime as _dt
+    st = {"sensor.easee_kwh": State("100", unit_of_measurement="kWh"), "sensor.easee_kw": State("11", unit_of_measurement="kW")}
+    c, _ = make({}, st)
+    c.cars = [{"id": "ev", "name": "A", "energy": "sensor.easee_kwh", "power": "sensor.easee_kw"},
+              {"id": "ev2", "name": "B", "energy": "sensor.easee_kwh", "power": "sensor.easee_kw"}]
+    seen = {}
+    class Fake:
+        def update(self, now, cur, avg, readings, **kw):
+            seen.update(readings)
+    c.savings = Fake()
+    c._store = type("S", (), {"async_delay_save": lambda *a, **k: None, "async_save": lambda *a, **k: None})()
+    c._savings_saved = __import__("time").monotonic()
+    c._update_savings()
+    assert list(k for k in seen if k.startswith("ev")) == ["ev"]

@@ -177,7 +177,7 @@ class SavingsCalculator:
                readings: dict[str, float | None], battery_action: str | None = None,
                battery_kwh: float | None = None, battery_full: bool = False, full_charge: bool = False,
                span_price=None) -> None:
-        """`span_price(start, end)`: gennemsnitlig købspris i perioden – bruges, når en måler melder i klumper."""
+        """`span_price(start, end, key)`: gennemsnitlig købspris i perioden – bruges, når en måler melder i klumper."""
         self._roll(now_local)
         self._spans: dict[str, float] = {}
         deltas = {k: self._delta(k, v, now_local) for k, v in readings.items()}
@@ -197,7 +197,10 @@ class SavingsCalculator:
             # Melder måleren i klumper (fx Easee hver time), er strømmen brugt i hele perioden siden sidst
             span = self._spans.get(key)
             if span is not None and span * 60 > LUMP_MINUTES and span_price is not None:
-                p = span_price(now_local - timedelta(hours=span), now_local)
+                try:
+                    p = span_price(now_local - timedelta(hours=span), now_local, key)
+                except TypeError:
+                    p = span_price(now_local - timedelta(hours=span), now_local)
                 if p is not None:
                     return p
             return price
