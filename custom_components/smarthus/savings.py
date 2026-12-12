@@ -32,7 +32,8 @@ def _zero_solar() -> dict:
 # Batteriets handel: hvad strømmen i batteriet har kostet, og hvad salget gav
 TRADE_FIELDS = ("sold_kwh", "income", "cost_grid", "cost_solar", "profit",
                 "house_kwh", "house_value", "house_cost", "charged_grid_kwh", "charged_solar_kwh",
-                "full_charge_kwh", "full_charge_cost")   # sol solgt, fordi batteriet var fyldt med netstrøm (kundens valg)
+                "full_charge_kwh", "full_charge_cost",   # sol solgt, fordi batteriet var fyldt med netstrøm
+                "loss_kwh", "loss_cost")   # sol solgt, fordi batteriet var fyldt med netstrøm (kundens valg)
 TRADE_BUCKETS = ("today", "month", "total")
 ROUND_TRIP = 0.90  # ca. 10 % tab fra opladning til afladning
 
@@ -214,7 +215,7 @@ class SavingsCalculator:
         # strømmen kostede at lade (netstrøm: købsprisen, solstrøm: den salgspris man gav afkald på). Så går dagens
         # besparelse ikke i minus om natten, bare fordi batteriet lades.
         if trade:
-            gained["battery"] = trade["profit"] + trade["house_value"] - trade["house_cost"]
+            gained["battery"] = trade["profit"] + trade["house_value"] - trade["house_cost"] - trade["loss_cost"]
         for c, v in gained.items():
             for bucket in ("today", "month_values", "total"):
                 self.data[bucket][c] = round(self.data[bucket].get(c, 0.0) + v, 4)
@@ -266,7 +267,10 @@ class SavingsCalculator:
         * Anden opladning er solstrøm – den koster den salgspris, man gav afkald på.
         * Afladning i en salgsperiode sælges (højst det, der eksporteres) til salgsprisen.
           Resten bruges i huset og sparer købsprisen.
-        * Omkostningen er gennemsnittet af strømmen i batteriet, inkl. ca. 10 % tab.
+        * Omkostningen er gennemsnittet af strømmen i batteriet.
+        * Tab: kendes batteriets niveau (SoC × kapacitet), er tabet det, lageret er større end batteriets
+          faktiske indhold. Det koster lagerets kr/kWh og trækkes fra besparelsen (som i energioverblikket).
+          Uden niveau regnes med ca. 10 % tab ved afladning.
         """
         t = self.data["battery_trade"]
         price, sale = slot.price, slot.sale
@@ -285,11 +289,12 @@ class SavingsCalculator:
                 add["charged_solar_kwh"] = charge
             t["stock_kwh"] += charge
         if out > 0:
-            used = min(out / ROUND_TRIP, t["stock_kwh"]) if t["stock_kwh"] > 0 else 0.0
+            known = battery_kwh is not None and battery_kwh >= 0
+            used = min(out if known else out / ROUND_TRIP, t["stock_kwh"]) if t["stock_kwh"] > 0 else 0.0
             share = used / t["stock_kwh"] if t["stock_kwh"] > 0 else 0.0
             cost_g, cost_s = t["stock_grid"] * share, t["stock_solar"] * share
             if not used:  # ukendt oprindelse (fx lige efter start): regn med købsprisen nu
-                cost_g = out / ROUND_TRIP * price
+                cost_g = (out if known else out / ROUND_TRIP) * price
             t["stock_grid"] -= t["stock_grid"] * share
             t["stock_grid_kwh"] -= t["stock_grid_kwh"] * share
             t["stock_solar"] -= t["stock_solar"] * share
@@ -316,9 +321,15 @@ class SavingsCalculator:
             per = t["stock_grid"] / t["stock_grid_kwh"]
             add["full_charge_kwh"] = d
             add["full_charge_cost"] = d * max(per - max(sale, 0.0), 0.0)
-        # Hold lageret i takt med batteriets niveau (behold kr/kWh)
+        # Hold lageret i takt med batteriets niveau (behold kr/kWh). Forskellen er lade/aflade-tab (eller, når SoC
+        # halter efter måleren, en midlertidig forskel, der går ud igen) og bogføres til lagerets kr/kWh
         if battery_kwh is not None and battery_kwh >= 0:
             if t["stock_kwh"] > 0.01:
+                per = (t["stock_grid"] + t["stock_solar"]) / t["stock_kwh"]
+                lost = t["stock_kwh"] - battery_kwh
+                if abs(lost) > 1e-9:
+                    add["loss_kwh"] += lost
+                    add["loss_cost"] += lost * per
                 f = battery_kwh / t["stock_kwh"]
                 t["stock_grid"] *= f
                 t["stock_solar"] *= f

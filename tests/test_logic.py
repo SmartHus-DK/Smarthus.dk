@@ -1853,3 +1853,22 @@ def test_battery_loss_from_soc_change():
     book.apply(lay, rows, t0, True, t0 + _dt.timedelta(hours=20))
     d = book.data["days"]["2026-12-01"]
     assert abs(d["bat_loss"] - 0.8) < 1e-9
+
+
+def test_battery_savings_include_measured_loss():
+    """Karsten 12/12: besparelsen på batteriet var større end gevinsten i energioverblikket, fordi lade/aflade-tabet
+    forsvandt, når lageret blev tilpasset batteriets SoC. Nu bogføres tabet."""
+    slots = model().build_slots(records("2026-10-18", CURVE))
+    calc = savings.SavingsCalculator()
+    night, evening = slots[12], slots[72]
+    tz = lambda s: s.start.astimezone(TZ)
+    r = {"battery_charge": 100.0, "battery_discharge": 50.0, "export": 10.0}
+    calc.update(tz(night), night, None, r, battery_action="charge", battery_kwh=0.0)
+    calc.update(tz(night), night, None, {**r, "battery_charge": 105.0}, battery_action="charge", battery_kwh=4.6)
+    calc.update(tz(night), night, None, {**r, "battery_charge": 110.0}, battery_action="charge", battery_kwh=9.5)
+    calc.update(tz(evening), evening, None, {**r, "battery_charge": 110.0, "battery_discharge": 59.0},
+                battery_action="normal", battery_kwh=0.0)
+    got = calc.data["today"]["battery"]
+    expect = 9 * evening.price - 10 * night.price   # afladet × pris − alt opladet × pris
+    assert abs(got - expect) < 1e-6, (got, expect)
+    assert abs(calc.trade("today")["loss_kwh"] - 1.0) < 1e-9

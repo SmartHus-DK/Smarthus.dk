@@ -1787,7 +1787,8 @@ class SmartHusController:
         done = self.savings.trade("today") if hasattr(self.savings, "trade") else {}
         so_far = {
             "house_kwh": done.get("house_kwh", 0.0), "house_value": done.get("house_value", 0.0),
-            "house_cost": done.get("house_cost", 0.0), "sell_kwh": done.get("sold_kwh", 0.0),
+            # Målt lade/aflade-tab lægges til husets del – rækken hedder "inkl. tab"
+            "house_cost": done.get("house_cost", 0.0) + done.get("loss_cost", 0.0), "sell_kwh": done.get("sold_kwh", 0.0),
             "sell_income": done.get("income", 0.0),
             "sell_cost": done.get("cost_grid", 0.0) + done.get("cost_solar", 0.0),
         }
