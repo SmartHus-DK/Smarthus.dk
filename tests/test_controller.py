@@ -1599,9 +1599,8 @@ def test_optimizer_switch_sets_plan_and_action():
     c, _ = make({"battery_mode_entity": "select.mode", "battery_soc_sensor": "sensor.soc"}, st)
     now = _dt.datetime(2026, 11, 12, 8, 20, tzinfo=c.tz)
     slots = _karsten_day(c, now)
-    c.flags[ctl_mod.F_BATTERY_OPTIMIZER] = False
-    assert c._optimize_battery(now) is False
-    c.flags[ctl_mod.F_BATTERY_OPTIMIZER] = True
+    # Samlet beregning er standard – også uden flaget (kontakten er fjernet)
+    c.flags.pop(ctl_mod.F_BATTERY_OPTIMIZER, None)
     c.plan.battery_action = "normal"
     assert c._optimize_battery(now) is True
     assert c.optimizer and c.optimizer["slots"] > 40

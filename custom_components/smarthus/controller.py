@@ -1525,13 +1525,13 @@ class SmartHusController:
             p.battery_action = ACTION_SELL_SOLAR
 
     def _optimize_battery(self, now: datetime) -> bool:
-        """Samlet batteriplan (slået til med "Samlet beregning"): lad/gem/brug for hvert kvarter vælges samlet
+        """Samlet batteriplan (standard): lad/gem/brug for hvert kvarter vælges samlet
         ud fra pris, forbrug, sol, tab og indstillinger (optimizer.py). Returnerer True, hvis planen er sat."""
         self._opt_targets = None
         self._opt_levels = None
         self.optimizer = None
         p = self.plan
-        if not self.flags.get(F_BATTERY_OPTIMIZER) or self.full_charge_hours or p.current is None:
+        if self.full_charge_hours or p.current is None:
             return False
         soc = self._float_state(self.config.get(CONF_BATTERY_SOC))
         cap = float(self.settings[S_BATTERY_CAPACITY])
