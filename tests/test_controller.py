@@ -1859,3 +1859,23 @@ def test_shared_charger_meter_counted_once():
     c._savings_saved = __import__("time").monotonic()
     c._update_savings()
     assert list(k for k in seen if k.startswith("ev")) == ["ev"]
+
+
+def test_battery_stored_from_soc_statistics():
+    import asyncio, datetime as _dt
+    c, _ = make({}, {})
+    m = sys.modules[type(c).__module__]
+    c.config = dict(c.config); c.config[m.CONF_BATTERY_SOC] = "sensor.soc"
+    c.settings[m.S_BATTERY_CAPACITY] = 10.0
+    t0 = _dt.datetime(2026, 12, 1, 0, tzinfo=_dt.timezone.utc)
+    rows = [{"start": t0, "mean": 20.0}, {"start": t0 + _dt.timedelta(hours=1), "mean": 50.0},
+            {"start": t0 + _dt.timedelta(hours=2), "mean": 45.0}]
+    class Rec:
+        async def async_add_executor_job(self, fn, *a):
+            return fn(*a)
+    fn = lambda hass, s, e, ids, per, units, types: {"sensor.soc": rows}
+    lay = {"battery_in": ["bi"], "battery_out": ["bo"]}
+    out = asyncio.run(c._async_battery_stored(lay, Rec(), fn, t0, t0 + _dt.timedelta(hours=3)))
+    vals = sorted(out.values())
+    assert [round(v, 6) for v in vals] == [-0.5, 3.0]
+    assert asyncio.run(c._async_battery_stored({"battery_in": ["bi"], "battery_out": []}, Rec(), fn, t0, t0)) == {}

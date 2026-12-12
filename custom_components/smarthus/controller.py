@@ -664,7 +664,9 @@ class SmartHusController:
                 if begin is not None:
                     rows_by_hour = {t: v for t, v in rows_by_hour.items() if t >= begin}
             prices = await self._async_hour_prices(sorted(rows_by_hour))
-            rows = [{"start": t, "kwh": kwh, "price": prices.get(t, (None, None))[0], "sale": prices.get(t, (None, None))[1]}
+            stored = await self._async_battery_stored(layout, rec, statistics_during_period, start, end)
+            rows = [{"start": t, "kwh": kwh, "price": prices.get(t, (None, None))[0], "sale": prices.get(t, (None, None))[1],
+                     "stored": stored.get(t)}
                     for t, kwh in rows_by_hour.items()]
             self.energy.apply(layout, rows, start, rebuild, now)
             self.energy_error = None
@@ -677,6 +679,41 @@ class SmartHusController:
             _LOGGER.warning("SmartHus: %s", self.energy_error)
         finally:
             self._energy_busy = False
+
+    async def _async_battery_stored(self, layout: dict, rec, stats_fn, start: datetime, end: datetime) -> dict[datetime, float]:
+        """Ændring i energien på husbatteriet pr. time (kWh) ud fra SoC-statistikken (timegennemsnit) × kapacitet.
+
+        Summen over en periode bliver forskellen mellem slut- og startniveau, så lade/aflade-tabet
+        (opladet − afladet − ændring på batteriet) passer for dage og måneder."""
+        soc_id = self.config.get(CONF_BATTERY_SOC)
+        try:
+            cap = float(self.settings[S_BATTERY_CAPACITY])
+        except (KeyError, TypeError, ValueError):
+            cap = 0.0
+        if not soc_id or cap <= 0 or not (layout.get("battery_in") and layout.get("battery_out")):
+            return {}
+        soc: dict[datetime, float] = {}
+        chunk = start - timedelta(hours=1)
+        try:
+            while chunk < end:
+                stop = min(chunk + timedelta(days=92), end)
+                res = await rec.async_add_executor_job(stats_fn, self.hass, chunk, stop, {soc_id}, "hour", None, {"mean"})
+                for r in res.get(soc_id) or []:
+                    if r.get("mean") is None:
+                        continue
+                    st = r.get("start")
+                    t = datetime.fromtimestamp(st, self.tz) if isinstance(st, (int, float)) else st.astimezone(self.tz)
+                    soc[t] = float(r["mean"])
+                chunk = stop
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("SmartHus: ingen SoC-statistik for %s: %s", soc_id, err)
+            return {}
+        out: dict[datetime, float] = {}
+        for t, v in soc.items():
+            prev = soc.get(t - timedelta(hours=1))
+            if prev is not None:
+                out[t] = (v - prev) / 100.0 * cap
+        return out
 
     async def _async_eds_hourly_spot(self, first: datetime, last: datetime) -> dict[datetime, float]:
         """Spotpris pr. time (kr/kWh, uden moms) fra Energi Data Service for en periode."""

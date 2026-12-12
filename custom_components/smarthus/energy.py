@@ -130,13 +130,17 @@ def layout_signature(layout: dict | None) -> str:
     # "v" ændres, når regnskabet får nye felter: så genberegnes historikken én gang
     if not layout:
         return ""
-    parts = ["v6"] + [",".join(sorted(layout.get(k) or [])) for k in ("import", "export", "solar", "battery_in", "battery_out")]
+    parts = ["v7"] + [",".join(sorted(layout.get(k) or [])) for k in ("import", "export", "solar", "battery_in", "battery_out")]
     parts += [d["stat"] for d in layout.get("devices") or []]
     return "|".join(parts)
 
 
-def hour_fields(layout: dict, kwh: dict[str, float], price: float | None, sale: float | None) -> dict[str, float]:
-    """Én times regnskab. kwh: forbrug i timen pr. statistik-id."""
+def hour_fields(layout: dict, kwh: dict[str, float], price: float | None, sale: float | None,
+                stored: float | None = None) -> dict[str, float]:
+    """Én times regnskab. kwh: forbrug i timen pr. statistik-id.
+
+    stored: ændringen i energien på batteriet i timen (kWh, ud fra SoC × kapacitet). Så er lade/aflade-tabet
+    det opladede minus det afladede minus det, der stadig ligger på batteriet."""
     s = lambda key: sum(max(kwh.get(i) or 0.0, 0.0) for i in layout.get(key) or [])  # noqa: E731
     p, sp = price or 0.0, sale or 0.0
     has_grid = bool(layout.get("import"))
@@ -156,6 +160,8 @@ def hour_fields(layout: dict, kwh: dict[str, float], price: float | None, sale: 
         f.update(bat_in=b_in, bat_in_kr=b_in * p, bat_out=b_out, bat_out_kr=(b_out - b_exp) * p + b_exp * sp,
                  bat_out_house=b_out - b_exp, bat_out_house_kr=(b_out - b_exp) * p,
                  bat_out_export=b_exp, bat_out_export_kr=b_exp * sp)
+        if stored is not None:
+            f["bat_loss"] = b_in - b_out - stored
     dev_sum = 0.0
     for d in layout.get("devices") or []:
         v = max(kwh.get(d["stat"]) or 0.0, 0.0)
@@ -236,7 +242,7 @@ class EnergyBook:
             t = r["start"]
             if t < start:
                 continue
-            f = hour_fields(layout, r.get("kwh") or {}, r.get("price"), r.get("sale"))
+            f = hour_fields(layout, r.get("kwh") or {}, r.get("price"), r.get("sale"), r.get("stored"))
             if not any(v for k, v in f.items() if k != "no_price"):
                 continue
             d, m = t.date().isoformat(), t.strftime("%Y-%m")

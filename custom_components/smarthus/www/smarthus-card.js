@@ -3256,14 +3256,24 @@ class SmartHusEnergyCard extends SmartHusCard {
         sKwh((p.bat_out || 0) - (p.bat_in || 0)),
         // Negativt beløb er ikke et tab: strømmen ligger stadig på batteriet
         `${sKr(net)}<small>${net >= 0 ? "gevinst" : "netto"}</small>`, net >= 0 ? "plus" : ""));
-      if (p.bat_in_grid != null && !this._hidden("battery")) {
+      if ((p.bat_in_grid != null || p.bat_loss != null) && !this._hidden("battery")) {
         const part = (name, v, k, sign) => src.push(row(`battery_${name}`, COLORS.battery_discharge, "mdi:circle-small", name, avg(v, k), sKwh(sign * v), sKr(sign * k), `${sign > 0 ? "plus " : ""}sub`));
-        part("Opladet fra nettet", p.bat_in_grid, p.bat_in_grid_kr, -1);
-        part("Opladet fra sol", p.bat_in_solar, p.bat_in_solar_kr, -1);
-        if (p.bat_out_export != null && has.export) {
-          part("Afladet til huset", p.bat_out_house, p.bat_out_house_kr, 1);
-          part("Solgt til nettet", p.bat_out_export, p.bat_out_export_kr, 1);
-        } else part("Afladet", p.bat_out, p.bat_out_kr, 1);
+        if (p.bat_in_grid != null) {
+          part("Opladet fra nettet", p.bat_in_grid, p.bat_in_grid_kr, -1);
+          part("Opladet fra sol", p.bat_in_solar, p.bat_in_solar_kr, -1);
+          if (p.bat_out_export != null && has.export) {
+            part("Afladet til huset", p.bat_out_house, p.bat_out_house_kr, 1);
+            part("Solgt til nettet", p.bat_out_export, p.bat_out_export_kr, 1);
+          } else part("Afladet", p.bat_out, p.bat_out_kr, 1);
+        }
+        if (p.bat_loss != null) {
+          // Tabet = opladet − afladet − det, der stadig ligger på batteriet (SoC × kapacitet). Værdien er tabets andel af,
+          // hvad opladningen kostede. Et lille minus kan skyldes afrunding af SoC.
+          const loss = p.bat_loss, unit = p.bat_in > 0.05 ? (p.bat_in_kr || 0) / p.bat_in : 0;
+          const pct = p.bat_in > 0.5 && loss > 0 ? `${nf((loss / p.bat_in) * 100, 0)} % af det opladede` : "";
+          src.push(row("battery_loss", COLORS.battery_discharge, "mdi:circle-small", "Lade/aflade-tab",
+            sub(pct, "Opladet − afladet − ændring på batteriet"), sKwh(-loss), sKr(-loss * unit), "sub"));
+        }
       }
     }
     // Nettet øverst: forbrug (minus), solceller (plus) og batteri (netto) giver tilsammen nettet – solgt minus købt

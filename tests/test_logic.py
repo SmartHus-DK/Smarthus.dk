@@ -1837,3 +1837,19 @@ def test_savings_counts_hourly_lumps_from_charger():
     # Et urealistisk hop (måler skiftet) tæller stadig ikke
     calc.update(t1 + timedelta(minutes=1), s1, avg, {"ev": 5000.0}, span_price=span_price)
     assert abs(calc.value("today", "ev") - 6.7 * (avg - 1.0)) < 0.02
+
+
+def test_battery_loss_from_soc_change():
+    """Lade/aflade-tab: opladet 10 kWh, afladet 8 kWh, batteriet steg 1 kWh → 1 kWh tabt; summeres over dagen."""
+    lay = {"import": ["i"], "export": [], "solar": [], "battery_in": ["bi"], "battery_out": ["bo"], "devices": []}
+    f = energy.hour_fields(lay, {"i": 1, "bi": 10, "bo": 8}, 2.0, 1.0, 1.0)
+    assert abs(f["bat_loss"] - 1.0) < 1e-9
+    assert "bat_loss" not in energy.hour_fields(lay, {"i": 1, "bi": 10, "bo": 8}, 2.0, 1.0)
+    import datetime as _dt
+    book = energy.EnergyBook()
+    t0 = _dt.datetime(2026, 12, 1, 0, tzinfo=_dt.timezone.utc)
+    rows = [{"start": t0, "kwh": {"i": 5, "bi": 5}, "price": 1.0, "sale": 0.5, "stored": 4.6},
+            {"start": t0 + _dt.timedelta(hours=18), "kwh": {"bo": 4.2}, "price": 3.0, "sale": 1.0, "stored": -4.6}]
+    book.apply(lay, rows, t0, True, t0 + _dt.timedelta(hours=20))
+    d = book.data["days"]["2026-12-01"]
+    assert abs(d["bat_loss"] - 0.8) < 1e-9
