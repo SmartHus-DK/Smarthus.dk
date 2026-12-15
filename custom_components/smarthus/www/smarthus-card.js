@@ -3,7 +3,7 @@
  * Følger med SmartHus-integrationen og registreres automatisk.
  * Brug:  type: custom:smarthus-card
  */
-const SMARTHUS_CARD_VERSION = "1.70.8";
+const SMARTHUS_CARD_VERSION = "1.70.9";
 
 const COLORS = {
   cheap: "#3FA88F",
@@ -3317,7 +3317,9 @@ class SmartHusEnergyCard extends SmartHusCard {
           const unit = p.bat_in > 0.05 ? (p.bat_in_kr || 0) / p.bat_in : 0;
           const left = Math.abs(stored) >= 0.05 ? `${kwh(Math.abs(stored))} ${stored > 0 ? "mere" : "mindre"} på batteriet nu` : "";
           const pct = p.bat_in > 0.5 && loss > 0.05 ? `${nf((loss / p.bat_in) * 100, 0)} % af det opladede` : "";
-          const note = loss < -0.05 ? "batteriet viser mere, end der er ladet ind – tjek kapaciteten" : pct;
+          // Over en enkelt dag eller time kan SoC (hele procent, timegennemsnit) let give ±0,5 kWh – så advares der kun over længere perioder
+          const short = tab === "today" || (!!picked && (tab === "week" || tab === "month"));
+          const note = loss < -0.05 ? (short ? "kan ikke måles præcist for en enkelt dag" : "batteriet viser mere, end der er ladet ind – tjek kapaciteten") : pct;
           src.push(row("battery_loss", COLORS.battery_discharge, "mdi:circle-small", "Lade/aflade-tab", [`Ikke med i summen`, left, note].filter(Boolean).join(" · "), shown < 0.05 ? "0,0 kWh" : sKwh(-shown), shown * unit < 0.5 ? "0 kr" : sKr(-shown * unit), "sub"));
         }
       }
