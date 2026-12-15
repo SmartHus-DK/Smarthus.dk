@@ -652,6 +652,32 @@ class SmartHusCard extends HTMLElement {
         connected: this._st("binary_sensor", `${cid}_charge_now`)?.attributes?.connected,
       }));
   }
+  /**
+   * Bil sat i laderen, men SmartHus styrer den ikke: en tydelig besked øverst med knapper til at slå styringen til og
+   * åbne bilens indstillinger (lademål). Vises kun, når laderen selv melder, at bilen er tilsluttet.
+   */
+  _renderEvNudge() {
+    if (this._st("switch", "control_master")?.state === "off") return "";
+    this._nudgeOff = this._nudgeOff || new Set();
+    const out = [];
+    for (const c of this._cars()) {
+      const src = this._st("binary_sensor", `${c.cid}_charge_now`)?.attributes?.connected_source;
+      const plugged = c.connected === true && src === "sensor";
+      if (!plugged) { this._nudgeOff.delete(c.cid); continue; }   // ny tilslutning viser beskeden igen
+      if (this._st("switch", `control_${c.cid}`)?.state !== "off" || this._nudgeOff.has(c.cid)) continue;
+      const name = c.name && c.name !== "Elbil" ? c.name : "Elbilen";
+      out.push(`<div class="nudge" role="status">
+        <ha-icon icon="mdi:ev-plug-type2"></ha-icon>
+        <div class="nudge-txt"><b>${esc(name)} er sat til, men SmartHus styrer ikke opladningen</b>
+          <span>Slå styringen til og vælg lademål, så bilen lader i de billigste timer.</span></div>
+        <div class="nudge-btns">
+          <button class="nudge-on" data-action="nudge-on" data-entity="switch.${this._config.prefix}_control_${c.cid}">Slå til</button>
+          <button class="nudge-set" data-action="nudge-set">Lademål</button>
+          <button class="nudge-x" data-action="nudge-off" data-cid="${c.cid}" aria-label="Skjul beskeden">×</button>
+        </div></div>`);
+    }
+    return out.join("");
+  }
   /** Biler i overblikket: en bil, der ikke sidder i laderen, skjules – medmindre ingen er tilsluttet. */
   _visibleCars(list) {
     const shown = list.filter((c) => c.connected !== false || c.cid === this._viewCar);
@@ -708,7 +734,7 @@ class SmartHusCard extends HTMLElement {
     const html = !priceState
       ? `<div class="empty">Kunne ikke finde SmartHus-integrationen. Tjek at den er installeret, eller angiv <code>prefix</code> i kortets opsætning.</div>`
       : `${(() => { const scene = this._renderScene(), solar = this._renderSolar();
-          return `<div class="top${scene ? "" : " no-scene"}${solar ? "" : " no-solar"}">${scene}${this._renderHeader()}${solar}${this._renderStrip()}</div>`; })()}
+          return `${this._renderEvNudge()}<div class="top${scene ? "" : " no-scene"}${solar ? "" : " no-solar"}">${scene}${this._renderHeader()}${solar}${this._renderStrip()}</div>`; })()}
         ${this._renderDock()}
         <div class="ver">SmartHus v${SMARTHUS_CARD_VERSION}</div>`;
     this._update(html, priceState && this._hass.themes?.darkMode ? "dark" : "");
@@ -2321,6 +2347,14 @@ class SmartHusCard extends HTMLElement {
     const { action, entity } = el.dataset;
     if (action === "toggle") {
       this._hass.callService("switch", "toggle", { entity_id: entity });
+    } else if (action === "nudge-on" || action === "nudge-set") {
+      if (action === "nudge-on") this._hass.callService("switch", "turn_on", { entity_id: entity });
+      this._panel = "ev";
+      this._render();
+      requestAnimationFrame(() => this.shadowRoot.querySelector(".panel")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    } else if (action === "nudge-off") {
+      (this._nudgeOff = this._nudgeOff || new Set()).add(el.dataset.cid);
+      this._render();
     } else if (action === "view-car") {
       const cid = el.dataset.cid;
       const connected = this._cars().find((c) => c.cid === cid)?.connected !== false;
@@ -2395,6 +2429,17 @@ class SmartHusCard extends HTMLElement {
       ha-card { display: block; padding: 16px 0 6px; overflow: hidden; color: var(--primary-text-color); container-type: inline-size; }
       .top { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "scene" "solar" "strip"; }
       .top > .strip { grid-area: strip; }
+      .nudge { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0 16px 12px; padding: 12px 14px;
+               border-radius: 14px; background: color-mix(in srgb, var(--warning-color, #d48a1c) 14%, transparent);
+               box-shadow: inset 3px 0 0 var(--warning-color, #d48a1c); }
+      .nudge > ha-icon { color: var(--warning-color, #d48a1c); flex: none; }
+      .nudge-txt { flex: 1 1 200px; display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 1.35; }
+      .nudge-txt span { color: var(--secondary-text-color); font-size: 13px; }
+      .nudge-btns { display: flex; gap: 8px; align-items: center; margin-left: auto; }
+      .nudge-btns button { font: inherit; font-size: 13px; font-weight: 600; border: 0; border-radius: 999px; padding: 7px 14px; cursor: pointer; }
+      .nudge-on { background: var(--warning-color, #d48a1c); color: #fff; }
+      .nudge-set { background: rgba(127,127,127,.18); color: inherit; }
+      .nudge-x { background: none; color: var(--secondary-text-color); padding: 7px 8px !important; font-size: 18px !important; line-height: 1; }
       .top > .scene { grid-area: scene; }
       .top > .head { grid-area: head; }
       .top > .solar { grid-area: solar; }
