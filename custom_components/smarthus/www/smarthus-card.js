@@ -2940,7 +2940,8 @@ class SmartHusEvCard extends SmartHusCard {
       if (a.cost_horizon != null) priceRows.push(["Billigste i sigte", a.cost_horizon, mode === "horizon" ? "sel" : "best"]);
     }
     const prices = priceRows.length ? `<div class="ev-prices">${priceRows.map(([l, v, c]) => `
-        <div class="ev-price ${c}"><span>${esc(l)}</span><b>${v == null ? "venter" : `${nf(v, 0)} kr`}</b></div>`).join("")}
+        <div class="ev-price ${c}"><span>${esc(l)}</span><b>${v == null ? "venter" : `${nf(v, 0)} kr`}</b>${v != null && a.energy_kwh > 0.1
+          ? `<small>${nf(v / a.energy_kwh, 2)} kr/kWh</small>` : ""}</div>`).join("")}
       ${a.energy_kwh ? `<div class="ev-price-note">${nf(a.energy_kwh, 1)} kWh til ${nf(target, 0)} %</div>` : ""}</div>` : "";
 
     const force = this._st("switch", this._forceKey(cid));
@@ -3009,6 +3010,7 @@ class SmartHusEvCard extends SmartHusCard {
       .ev-price b { font-size: 17px; font-variant-numeric: tabular-nums; }
       .ev-price.sel { box-shadow: inset 0 0 0 1.5px var(--primary-color); }
       .ev-price.best b { color: ${COLORS.cheap}; }
+      .ev-price small { font-size: 11.5px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
       .ev-price-note { grid-column: 1 / -1; font-size: 11.5px; color: var(--secondary-text-color); }
       .evc .picker { padding: 8px 0; border-bottom: 0; }
       .ev-rows { border-top: 1px solid var(--sh-line); margin-top: 6px; padding-top: 4px; }
