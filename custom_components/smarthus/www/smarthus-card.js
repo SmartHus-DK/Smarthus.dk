@@ -3,7 +3,7 @@
  * Følger med SmartHus-integrationen og registreres automatisk.
  * Brug:  type: custom:smarthus-card
  */
-const SMARTHUS_CARD_VERSION = "1.70.9";
+const SMARTHUS_CARD_VERSION = "1.70.10";
 
 const COLORS = {
   cheap: "#3FA88F",
@@ -364,7 +364,7 @@ const HELP = {
     { k: ["battery_grid_buffer"], t: "Ekstra buffer ved netopladning",
       d: "Når SmartHus alligevel lader fra nettet, lades så mange kWh ekstra oven i det, den selv regner ud – uanset prisforskellen, i de billigste kvarterer inden opladningen slutter. Til morgener med højere forbrug end normalt (fx når varmepumpen varmer vand). Lades kun op til maks. niveau. Standard 1 kWh, 0 = ingen buffer." },
     { k: ["battery_charge_hours"], t: "Timer at lade",
-      d: "Højst så mange af døgnets billigste timer må batteriet lade fra nettet. SmartHus vælger selv timerne ud fra elprisen, når morgendagens priser kommer ved 13-tiden. Nattens opladning (kl. 18–8) lægges samlet i nattens billigste timer, også hen over midnat. Er ladeeffekten sat, bruges kun de timer, der skal til." },
+      d: "Bruges kun til salg fra batteriet – ellers finder SmartHus selv de bedste tider at lade. Højst så mange af døgnets billigste timer må batteriet lade fra nettet. SmartHus vælger selv timerne ud fra elprisen, når morgendagens priser kommer ved 13-tiden. Nattens opladning (kl. 18–8) lægges samlet i nattens billigste timer, også hen over midnat. Er ladeeffekten sat, bruges kun de timer, der skal til." },
     HELP_FULL_CHARGE,
     HELP_OPTIMIZER,
     { k: ["battery_charge_from"], t: "Tidsrum for opladning",
@@ -1589,6 +1589,8 @@ class SmartHusCard extends HTMLElement {
     }
     if (k === "battery_full_charge" && m.id === "battery" && this._st("switch", "control_solar")) return true;    // vises under Solceller
     if (m.id === "battery" && k === "battery_charge_hours" && on("battery_full_charge") && val("battery_max_charge_kw") > 0) return true;
+    // Den samlede beregning finder selv lade- og afladetiderne; timer og afladetidsrum bruges kun til salg til nettet
+    if (m.id === "battery" && !on("battery_sell") && ["battery_charge_hours", "battery_discharge_hours", "battery_discharge_from"].includes(k)) return true;
     if (m.id === "heating") {
       const auto = on("heating_auto");
       if (auto && (k === "heating_boost_hours" || k === "heating_reduce_hours")) return true;   // vælges automatisk
